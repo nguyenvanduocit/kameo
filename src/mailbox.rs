@@ -20,7 +20,7 @@ use crate::{
     error::{ActorStopReason, SendError},
     links::{BoxMailboxReceiver, Link},
     message::BoxMessage,
-    reply::BoxReplySender,
+    reply::{BoxReplySender, ReplySender},
 };
 
 /// Creates a bounded mailbox for communicating between actors with backpressure.
@@ -928,6 +928,25 @@ impl<A: Actor> Signal<A> {
     {
         match self {
             Signal::Message { message, .. } => message.as_any().downcast().ok().map(|v| *v),
+            _ => None,
+        }
+    }
+
+    /// Recovers the message and reply sender of a signal built by a forward request.
+    pub(crate) fn downcast_forwarded<M, R>(self) -> Option<(M, ReplySender<R>)>
+    where
+        M: 'static,
+    {
+        match self {
+            Signal::Message {
+                message,
+                reply: Some(reply),
+                ..
+            } => message
+                .as_any()
+                .downcast()
+                .ok()
+                .map(|msg| (*msg, ReplySender::new(reply))),
             _ => None,
         }
     }

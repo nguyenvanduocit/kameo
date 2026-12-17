@@ -20,7 +20,12 @@ use tokio::{
     time::error::Elapsed,
 };
 
-use crate::{Actor, actor::ActorId, mailbox::Signal, reply::ReplyError};
+use crate::{
+    Actor,
+    actor::ActorId,
+    mailbox::Signal,
+    reply::{ReplyError, ReplySender},
+};
 
 type ErrorHookFn = fn(&PanicError);
 
@@ -332,6 +337,54 @@ where
             }
         }
     }
+}
+
+/// A mailbox error that hands back the signal which could not be sent.
+pub(crate) trait SignalSendError<A: Actor> {
+    /// Converts the mailbox error into a [`SendError`] carrying the unsent signal.
+    fn into_send_error<E>(self) -> SendError<Signal<A>, E>;
+}
+
+impl<A: Actor> SignalSendError<A> for mpsc::error::SendError<Signal<A>> {
+    fn into_send_error<E>(self) -> SendError<Signal<A>, E> {
+        SendError::ActorNotRunning(self.0)
+    }
+}
+
+impl<A: Actor> SignalSendError<A> for mpsc::error::TrySendError<Signal<A>> {
+    fn into_send_error<E>(self) -> SendError<Signal<A>, E> {
+        match self {
+            mpsc::error::TrySendError::Full(signal) => SendError::MailboxFull(signal),
+            mpsc::error::TrySendError::Closed(signal) => SendError::ActorNotRunning(signal),
+        }
+    }
+}
+
+impl<A: Actor> SignalSendError<A> for mpsc::error::SendTimeoutError<Signal<A>> {
+    fn into_send_error<E>(self) -> SendError<Signal<A>, E> {
+        match self {
+            mpsc::error::SendTimeoutError::Timeout(signal) => SendError::Timeout(Some(signal)),
+            mpsc::error::SendTimeoutError::Closed(signal) => SendError::ActorNotRunning(signal),
+        }
+    }
+}
+
+/// Converts a failed forward into a [`SendError`] that hands back the message and its reply sender.
+///
+/// A forward boxes the message alone and moves the reply sender into the signal,
+/// so the unsent signal is taken apart rather than downcast to the `(M, ReplySender)` tuple.
+pub(crate) fn forward_send_error<A, M, R, E>(
+    err: impl SignalSendError<A>,
+) -> SendError<(M, ReplySender<R>), E>
+where
+    A: Actor,
+    M: 'static,
+{
+    err.into_send_error().map_msg(|signal| {
+        signal
+            .downcast_forwarded()
+            .expect("a forward signal holds the message and reply sender it was built with")
+    })
 }
 
 impl<M, E> From<Elapsed> for SendError<M, E> {

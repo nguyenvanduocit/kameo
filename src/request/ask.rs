@@ -12,7 +12,7 @@ use crate::{actor, remote};
 use crate::{
     Actor, Reply,
     actor::{ActorRef, ReplyRecipient},
-    error::{self, SendError},
+    error::{self, SendError, forward_send_error},
     mailbox::Signal,
     message::Message,
     reply::{ReplyError, ReplySender},
@@ -267,10 +267,12 @@ where
         let tx = self.actor_ref.mailbox_sender();
         match self.mailbox_timeout.into() {
             Some(timeout) => {
-                tx.send_timeout(signal, timeout).await?;
+                tx.send_timeout(signal, timeout)
+                    .await
+                    .map_err(forward_send_error)?;
             }
             None => {
-                tx.send(signal).await?;
+                tx.send(signal).await.map_err(forward_send_error)?;
             }
         }
 
@@ -304,7 +306,7 @@ where
         };
 
         let tx = self.actor_ref.mailbox_sender();
-        tx.try_send(signal)?;
+        tx.try_send(signal).map_err(forward_send_error)?;
 
         Ok(())
     }
@@ -477,7 +479,7 @@ where
         };
 
         let tx = self.actor_ref.mailbox_sender();
-        tx.blocking_send(signal)?;
+        tx.blocking_send(signal).map_err(forward_send_error)?;
 
         Ok(())
     }
